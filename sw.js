@@ -1,4 +1,4 @@
-const CACHE = "simian-strong-v4";
+const CACHE = "simian-strong-v5";
 const SHELL = [
   "./",
   "./index.html",
