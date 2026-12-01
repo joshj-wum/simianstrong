@@ -2202,6 +2202,93 @@ function vibrateDevice(pattern) {
   } catch (e) {}
 }
 
+// ─── Rest timer bell ───
+// A synthesised bell (no audio files, works offline). It is scheduled on the
+// Web Audio clock when the timer starts, so it rings on time even when the
+// app is in a background window and its JS timers are throttled. Browsers
+// only allow audio after a tap, so the first tap anywhere unlocks it.
+let bellCtx = null;
+let bellPending = null;
+function getBellCtx() {
+  if (!bellCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try {
+      bellCtx = new AC();
+    } catch (e) {
+      return null;
+    }
+  }
+  return bellCtx;
+}
+function unlockBell() {
+  const ctx = getBellCtx();
+  if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+}
+document.addEventListener("click", unlockBell, true);
+document.addEventListener("touchend", unlockBell, true);
+function bellStrike(ctx, at, out) {
+  // Inharmonic partials [ratio, level, decay seconds] give a bell-like ring.
+  const f0 = 830;
+  return [[1, 1, 2.2], [2, 0.5, 1.6], [2.76, 0.35, 1.2], [5.4, 0.2, 0.7], [8.93, 0.1, 0.4]].map(([r, amp, dur]) => {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = f0 * r;
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(amp, at + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    osc.connect(g);
+    g.connect(out);
+    osc.start(at);
+    osc.stop(at + dur + 0.05);
+    return osc;
+  });
+}
+function scheduleBell(endAt) {
+  cancelBell();
+  const ctx = getBellCtx();
+  if (!ctx || ctx.state !== "running") return;
+  const start = ctx.currentTime + Math.max(0, (endAt - Date.now()) / 1000);
+  const out = ctx.createGain();
+  out.gain.value = 0.6;
+  out.connect(ctx.destination);
+  // ding-ding ... ding
+  const nodes = [0, 0.45, 1.6].flatMap(t => bellStrike(ctx, start + t, out));
+  bellPending = {
+    start,
+    endAt,
+    nodes,
+    out
+  };
+}
+function cancelBell() {
+  const b = bellPending;
+  bellPending = null;
+  if (!b || !bellCtx) return;
+  // Already ringing (or about to, allowing for audio/wall clock drift): let it finish.
+  if (bellCtx.state === "running" && bellCtx.currentTime >= b.start - 0.5 && Date.now() >= b.endAt - 500) return;
+  b.nodes.forEach(n => {
+    try {
+      n.stop();
+    } catch (e) {}
+  });
+  try {
+    b.out.disconnect();
+  } catch (e) {}
+}
+// Called when the countdown reaches zero: rings now if the scheduled bell
+// could not play (audio was locked or suspended in the background).
+function ringBellOnComplete(endAt) {
+  const ctx = getBellCtx();
+  if (!ctx) return;
+  const b = bellPending;
+  if (b && b.endAt === endAt && ctx.state === "running" && ctx.currentTime >= b.start - 0.5) return;
+  cancelBell();
+  if (Date.now() - endAt > 30000) return; // came back long after: don't ring late
+  ctx.resume().then(() => scheduleBell(Date.now())).catch(() => {});
+}
+
 // ─── Rest timer widget: self-contained, floats above the bottom nav so it
 // stays visible while scrolling. Counts down against a wall-clock end time
 // (so it stays accurate if the phone sleeps or the tab is backgrounded) and
@@ -2231,9 +2318,14 @@ function RestTimerWidget({
     };
   }, [endAt]);
   useEffect(() => {
+    scheduleBell(endAt);
+    return cancelBell;
+  }, [endAt]);
+  useEffect(() => {
     if (remaining > 0 || firedRef.current) return;
     firedRef.current = true;
     vibrateDevice([400, 150, 400, 150, 400]);
+    ringBellOnComplete(endAt);
     onComplete();
   }, [remaining]);
   const total = restTimer.total || 1;
@@ -2292,15 +2384,31 @@ function RestTimerWidget({
   }, fmtTime(remaining * 1000))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
-      gap: 8,
+      gap: 6,
       flexShrink: 0
     }
   }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => onExtend(-15),
+    style: {
+      ...S.btnOutline,
+      width: "auto",
+      padding: "8px 9px",
+      fontSize: 11
+    }
+  }, "−15s"), /*#__PURE__*/React.createElement("button", {
+    onClick: () => onExtend(15),
+    style: {
+      ...S.btnOutline,
+      width: "auto",
+      padding: "8px 9px",
+      fontSize: 11
+    }
+  }, "+15s"), /*#__PURE__*/React.createElement("button", {
     onClick: () => onExtend(30),
     style: {
       ...S.btnOutline,
       width: "auto",
-      padding: "8px 12px",
+      padding: "8px 9px",
       fontSize: 11
     }
   }, "+30s"), /*#__PURE__*/React.createElement("button", {
@@ -2308,7 +2416,7 @@ function RestTimerWidget({
     style: {
       ...S.btnOutline,
       width: "auto",
-      padding: "8px 12px",
+      padding: "8px 9px",
       fontSize: 11,
       borderColor: C.accent,
       color: C.accent
@@ -5473,8 +5581,9 @@ function SimianStrong() {
     onComplete: () => setRestTimer(null),
     onExtend: secs => setRestTimer(t => t && {
       ...t,
-      endAt: (t.endAt || Date.now()) + secs * 1000,
-      total: t.total + secs
+      // -15s can't take it below zero; it just ends the rest now.
+      endAt: Math.max(Date.now(), (t.endAt || Date.now()) + secs * 1000),
+      total: Math.max(1, t.total + secs)
     })
   }), /*#__PURE__*/React.createElement(ExerciseActionSheet, {
     app: app
