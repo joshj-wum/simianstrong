@@ -2384,7 +2384,7 @@ function RestTimerWidget({
   }, fmtTime(remaining * 1000))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
-      gap: 8,
+      gap: 6,
       flexShrink: 0
     }
   }, /*#__PURE__*/React.createElement("button", {
@@ -2392,7 +2392,7 @@ function RestTimerWidget({
     style: {
       ...S.btnOutline,
       width: "auto",
-      padding: "8px 12px",
+      padding: "8px 9px",
       fontSize: 11
     }
   }, "−15s"), /*#__PURE__*/React.createElement("button", {
@@ -2400,15 +2400,23 @@ function RestTimerWidget({
     style: {
       ...S.btnOutline,
       width: "auto",
-      padding: "8px 12px",
+      padding: "8px 9px",
       fontSize: 11
     }
-  }, "+15s"),/*#__PURE__*/React.createElement("button", {
+  }, "+15s"), /*#__PURE__*/React.createElement("button", {
+    onClick: () => onExtend(30),
+    style: {
+      ...S.btnOutline,
+      width: "auto",
+      padding: "8px 9px",
+      fontSize: 11
+    }
+  }, "+30s"), /*#__PURE__*/React.createElement("button", {
     onClick: onSkip,
     style: {
       ...S.btnOutline,
       width: "auto",
-      padding: "8px 12px",
+      padding: "8px 9px",
       fontSize: 11,
       borderColor: C.accent,
       color: C.accent
