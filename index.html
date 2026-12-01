@@ -4464,6 +4464,10 @@ function ProgressScreen({
   } = app;
   const [selEx, setSelEx] = useState(progressExercise || null);
   const [search, setSearch] = useState("");
+  // The phone back button clears progressExercise; follow it back to the list.
+  useEffect(() => {
+    if (!progressExercise) setSelEx(null);
+  }, [progressExercise]);
   const perfData = useMemo(() => {
     if (!selEx) return [];
     const points = [];
@@ -4532,7 +4536,10 @@ function ProgressScreen({
       const bestSet = lastPerf?.sets.filter(s => s.completed && s.type !== "warmup").sort((a, b) => b.weight * b.reps - a.weight * a.reps)[0];
       return /*#__PURE__*/React.createElement("div", {
         key: ex.id,
-        onClick: () => setSelEx(ex),
+        onClick: () => {
+          setSelEx(ex);
+          setProgressExercise(ex);
+        },
         style: {
           padding: "12px 0",
           borderBottom: `1px solid ${C.divider}`,
@@ -4834,6 +4841,68 @@ function SimianStrong() {
   const [exerciseMenuFor, setExerciseMenuFor] = useState(null);
   const [flashSet, setFlashSet] = useState(null);
   const [customExercises, setCustomExercises] = useState(() => store.get("ss-custom-exercises") || []);
+  const [exitHint, setExitHint] = useState(false);
+
+  // ─── PHONE BACK BUTTON ───
+  // Keep a few spare history entries above the app's own entry so the phone
+  // back button steps back through the app instead of closing it. Chrome skips
+  // entries pushed without a tap, so they are topped up on every tap.
+  // At the home screen, back asks for a second press within 2 s to exit.
+  const backRef = useRef(null);
+  const exitArmedRef = useRef(false);
+  backRef.current = () => {
+    if (exerciseMenuFor) return setExerciseMenuFor(null), true;
+    if (showConfig) return setShowConfig(null), true;
+    if (showPicker) return setShowPicker(false), true;
+    if (editingRoutine) return setEditingRoutine(null), true;
+    if (editingHistoryWorkout) return setEditingHistoryWorkout(null), true;
+    if (viewingWorkout) return setViewingWorkout(null), true;
+    if (progressExercise) return setProgressExercise(null), true;
+    if (tab !== "workout") return setTab("workout"), true;
+    return false;
+  };
+  useEffect(() => {
+    const GUARDS = 3;
+    const depth = () => window.history.state && typeof window.history.state.ssDepth === "number" ? window.history.state.ssDepth : 0;
+    if (!window.history.state || typeof window.history.state.ssDepth !== "number") window.history.replaceState({
+      ssDepth: 0
+    }, "");
+    const topUp = () => {
+      for (let d = depth() + 1; d <= GUARDS; d++) window.history.pushState({
+        ssDepth: d
+      }, "");
+    };
+    let hintTimer = null;
+    const onPop = () => {
+      if (backRef.current()) {
+        exitArmedRef.current = false;
+        setExitHint(false);
+        topUp();
+        return;
+      }
+      if (exitArmedRef.current) {
+        // Second press: leave by going back past the app's own entry.
+        window.removeEventListener("popstate", onPop);
+        window.history.go(-(depth() + 1));
+        return;
+      }
+      exitArmedRef.current = true;
+      setExitHint(true);
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(() => {
+        exitArmedRef.current = false;
+        setExitHint(false);
+      }, 2000);
+      topUp();
+    };
+    window.addEventListener("popstate", onPop);
+    document.addEventListener("click", topUp, true);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      document.removeEventListener("click", topUp, true);
+      clearTimeout(hintTimer);
+    };
+  }, []);
   useEffect(() => {
     if (activeWorkout) store.set("ss-active", activeWorkout);else store.remove("ss-active");
   }, [activeWorkout]);
@@ -5409,7 +5478,23 @@ function SimianStrong() {
     })
   }), /*#__PURE__*/React.createElement(ExerciseActionSheet, {
     app: app
-  }));
+  }), exitHint && /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "fixed",
+      left: "50%",
+      bottom: "calc(96px + env(safe-area-inset-bottom))",
+      transform: "translateX(-50%)",
+      zIndex: 500,
+      background: C.surface,
+      color: C.text,
+      border: `1px solid ${C.divider}`,
+      borderRadius: 20,
+      padding: "10px 18px",
+      fontSize: 14,
+      whiteSpace: "nowrap",
+      pointerEvents: "none"
+    }
+  }, "Press back again to exit"));
 }
 const root = ReactDOM.createRoot(document.getElementById("root"));
 root.render(/*#__PURE__*/React.createElement(SimianStrong, null));
